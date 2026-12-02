@@ -1,0 +1,134 @@
+# WordPress-Integrationsumgebung mit Reverse Proxy (Nginx Proxy Manager)
+#
+# Lokale Lern-/Testumgebung. Alle Passwörter sind Demo-Werte – niemals produktiv verwenden.
+#
+# Erreichbar ist nur noch der Nginx Proxy Manager (80/443 + UI 81).
+# Alle anderen Dienste haben KEINE Port-Mappings mehr und sind nur über
+# https://<dienst>.localhost erreichbar.
+
+name: wp-umgebung
+
+services:
+  # ---------------------------------------------------------------
+  # Bestehende Umgebung (WordPress, DB, phpMyAdmin, Wiki, Grafana)
+  # ---------------------------------------------------------------
+  db:
+    image: mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wp-demo-pass
+      MARIADB_ROOT_PASSWORD: root-demo-pass
+    volumes:
+      - wp-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  wordpress:
+    image: wordpress:6-apache
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wp-demo-pass
+      # WordPress läuft hinter dem Proxy: HTTPS über X-Forwarded-Proto erkennen
+      WORDPRESS_CONFIG_EXTRA: |
+        if (isset($$_SERVER['HTTP_X_FORWARDED_PROTO']) && $$_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') {
+          $$_SERVER['HTTPS'] = 'on';
+        }
+    volumes:
+      - wp-html:/var/www/html
+    # ports: ["8080:80"]   # entfällt – Zugriff nur noch über https://wp.localhost
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      PMA_HOST: db
+      PMA_ABSOLUTE_URI: https://pma.localhost/
+    # ports: ["8081:80"]   # entfällt – Zugriff nur noch über https://pma.localhost
+
+  wiki:
+    image: ghcr.io/requarks/wiki:2
+    restart: unless-stopped
+    environment:
+      DB_TYPE: sqlite
+      DB_FILEPATH: /wiki/data/wiki.sqlite
+    volumes:
+      - wiki-data:/wiki/data
+    # ports: ["3000:3000"] # entfällt – Zugriff nur noch über https://wiki.localhost
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: grafana-demo-pass
+      GF_SERVER_ROOT_URL: https://grafana.localhost/
+    volumes:
+      - grafana-data:/var/lib/grafana
+    # ports: ["3001:3000"] # entfällt – Zugriff nur noch über https://grafana.localhost
+
+  # ---------------------------------------------------------------
+  # NEU: Reverse Proxy mit grafischer Oberfläche
+  # ---------------------------------------------------------------
+  npm:
+    image: jc21/nginx-proxy-manager:2
+    restart: unless-stopped
+    depends_on:
+      npm-db:
+        condition: service_healthy
+    ports:
+      - "80:80"     # HTTP (leitet auf HTTPS um)
+      - "443:443"   # HTTPS
+      - "81:81"     # Admin-Oberfläche des Proxy Managers
+    environment:
+      DB_MYSQL_HOST: npm-db
+      DB_MYSQL_PORT: 3306
+      DB_MYSQL_USER: npm
+      DB_MYSQL_PASSWORD: npm-demo-pass
+      DB_MYSQL_NAME: npm
+      INITIAL_ADMIN_EMAIL: admin@example.com
+      INITIAL_ADMIN_PASSWORD: npm-demo-pass
+      DISABLE_IPV6: "true"
+    volumes:
+      - ./proxy/data:/data
+      - ./proxy/letsencrypt:/etc/letsencrypt
+
+  npm-db:
+    image: mariadb:10.5
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: npm
+      MYSQL_USER: npm
+      MYSQL_PASSWORD: npm-demo-pass
+      MYSQL_ROOT_PASSWORD: npm-root-demo-pass
+    volumes:
+      - npm-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+# Alle Dienste (inkl. NPM) im gleichen Netzwerk
+networks:
+  default:
+    name: wp-net
+
+volumes:
+  wp-db:
+  wp-html:
+  wiki-data:
+  grafana-data:
+  npm-db:

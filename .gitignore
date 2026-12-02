@@ -1,0 +1,7 @@
+# Laufzeitdaten des Proxy Managers (nur .gitkeep ins Repo)
+proxy/data/*
+!proxy/data/.gitkeep
+proxy/letsencrypt/*
+!proxy/letsencrypt/.gitkeep
+# selbstsigniertes Zertifikat + Schluessel (setup-npm.sh erzeugt sie neu)
+proxy/certs/
